@@ -1,6 +1,7 @@
-function results = solve_points(indices)
+function [results, parallelPurified] = solve_points(indices)
 %SOLVE_POINTS Recompute the two-query SDPs at selected points of the paper's grid.
 %   R = solve_points() solves all 50 points. R = solve_points(25) solves one.
+%   [R, parallelPurified] also runs the parallel SDP on the averaged-purification pair.
 %   Returned values stay in memory. Requires QETLAB, YALMIP and SCS.
 if nargin == 0
     indices = 1:50;
@@ -14,6 +15,9 @@ sequentialBare = zeros(n,1);
 sequentialPurified = zeros(n,1);
 purifiedLower = zeros(n,1);
 bareUpper = zeros(n,1);
+if nargout > 1
+    parallelPurified = zeros(n,1);
+end
 
 % C_+/C_- are unnormalized Choi operators on input x output, with equal priors.
 id = eye(2);
@@ -39,9 +43,15 @@ for j = 1:n
         raw = kron(symBlock,pSym/10) + kron(asymBlock,pAsym/6);
         purified(:,:,h) = PermuteSystems(raw,[1 2 5 3 4 6],[2 2 2 2 4 4]);
     end
-    parallelBare(j) = primal_score(bare,2,2,@ProjParSuperChannel);
-    sequentialBare(j) = primal_score(bare,2,2,@ProjSeqSuperChannel);
-    [sequentialPurified(j), tester] = primal_score(purified,2,8,@ProjSeqSuperChannel);
+    [~, parallelBare(j)] = Nchannels_2copy_parallel_discrimination(bare,[2 2]);
+    [~, sequentialBare(j)] = Nchannels_2copy_sequential_discrimination(bare,[2 2]);
+    [tester, sequentialPurified(j)] = Nchannels_2copy_sequential_discrimination(purified,[2 8]);
+    assert(all(isfinite([parallelBare(j), sequentialBare(j), sequentialPurified(j)])) ...
+        && all(isfinite(tester(:))), 'Nonfinite two-copy primal result.');
+    if nargout > 1
+        [~, parallelPurified(j)] = Nchannels_2copy_parallel_discrimination(purified,[2 8]);
+        assert(isfinite(parallelPurified(j)), 'Nonfinite parallel purification score.');
+    end
     purifiedLower(j) = (real(trace(tester(:,:,1)*purified(:,:,1))) + ...
                         real(trace(tester(:,:,2)*purified(:,:,2)))) / 2;
     bareUpper(j) = bare_dual(bare);
@@ -52,25 +62,6 @@ results = table(t, parallelBare, sequentialBare, sequentialPurified, ...
     purifiedLower, bareUpper, numericalGap, analyticalGap, ...
     'VariableNames', {'t','ParallelBare','SequentialBare','SequentialPurified', ...
     'PurifiedLower','BareUpper','NumericalGap','AnalyticalGap'});
-end
-
-function [score, tester] = primal_score(pair, din, dout, projector)
-% Primal formulation of the original two-copy discrimination scripts.
-yalmip('clear');
-dimension = size(pair,1);
-T = sdpvar(dimension,dimension,2,'hermitian','complex');
-total = T(:,:,1) + T(:,:,2);
-dims = [1 din dout din dout 1];
-constraints = [trace(total) == dout^2, total == projector(total,dims), ...
-               T(:,:,1) >= 0, T(:,:,2) >= 0];
-objective = (real(trace(T(:,:,1)*pair(:,:,1))) + real(trace(T(:,:,2)*pair(:,:,2))))/2;
-options = sdpsettings('solver','scs','verbose',0,'cachesolvers',1, ...
-    'scs.max_iters',50000,'scs.eps_abs',1e-7,'scs.eps_rel',1e-7);
-solution = optimize(constraints,-objective,options);
-assert(solution.problem == 0,'Primal solve failed: %s',solution.info);
-score = value(objective);
-tester = value(T);
-assert(isfinite(score) && all(isfinite(tester(:))), 'Nonfinite primal result.');
 end
 
 function upper = bare_dual(pair)
