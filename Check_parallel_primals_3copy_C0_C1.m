@@ -28,7 +28,11 @@ if ~exist('runReducedScalPrimal','var')
     runReducedScalPrimal = runSDPs;
 end
 
-clearvars -except runSDPs saveResults runBareSDPs runReducedScalPrimal;
+if ~exist('runFullScalSDPs','var')
+    runFullScalSDPs = false;
+end
+
+clearvars -except runSDPs saveResults runBareSDPs runReducedScalPrimal runFullScalSDPs;
 clc;
 
 scriptDirectory = fileparts(mfilename('fullpath'));
@@ -43,8 +47,6 @@ dout = 2;
 dE = 3;
 N = 2;
 priors = ones(1,N)/N;
-
-assert(dE >= 3, 'The k = 3 Weingarten formula requires dE >= 3.');
 
 zero = [1;0];
 one = [0;1];
@@ -95,11 +97,7 @@ for hypothesis = 1:N
         C = C1;
     end
 
-    C3 = kron(kron(C,C),C);
-    C3 = full((C3 + C3')/2);
-
-    Scal3 = Scal3FromChoiPower(C3,din,dout,dE);
-    Scal3 = full((Scal3 + Scal3')/2);
+    [Scal3,C3] = AveragedPurification3(C,din,dout,dE);
 
     traceEnvironment = PartialTrace( ...
         Scal3,[3,6,9],repmat([din,dout,dE],1,3));
@@ -129,6 +127,19 @@ if runBareSDPs
     [TbareParallel,psucc_bare_parallel] = ...
         Nchannels_3copy_parallel_discrimination(Cbare,[din,dout]);
 
+    % Bare and averaged access have equal parallel optima. Lift the bare
+    % tester with the identity on E1,E2,E3 and score it on each averaged Choi.
+    correctParallel = zeros(N,1);
+    for h = 1:N
+        lifted = kron(sparse(TbareParallel(:,:,h)),speye(dE^3));
+        lifted = PermuteSystems(lifted,[1,4,2,5,3,6], ...
+            [(din*dout)*ones(1,3),dE*ones(1,3)]);
+        correctParallel(h) = real(full(sum(sum(lifted.*CScal(:,:,h).'))));
+    end
+    psucc_Scal_parallel = priors*correctParallel;
+    assert(abs(psucc_Scal_parallel-psucc_bare_parallel) < 1e-7, ...
+        'Parallel tester scores disagree for bare and averaged access.');
+
     % Sequential primal with the bare three-copy channels.
     [TbareSequential,psucc_bare_sequential] = ...
         Nchannels_3copy_sequential_discrimination(Cbare,[din,dout]);
@@ -138,6 +149,7 @@ else
     TbareParallel = [];
     TbareSequential = [];
     psucc_bare_parallel = nan;
+    psucc_Scal_parallel = nan;
     psucc_bare_sequential = nan;
 
     fprintf('Bare three-copy SDPs were skipped.\n');
@@ -162,6 +174,17 @@ else
     fprintf('Reduced Scal three-copy primal was skipped.\n');
 end
 
+% Optional unreduced SDPs. Each purified query outputs both O and E.
+% For the paper pair the two tester elements are 1728-by-1728.
+if runFullScalSDPs
+    [TScalParallelFull,psucc_Scal_parallel_full] = ...
+        Nchannels_3copy_parallel_discrimination(CScal,[din,dout*dE]);
+    [TScalSequentialFull,psucc_Scal_sequential_full] = ...
+        Nchannels_3copy_sequential_discrimination(CScal,[din,dout*dE]);
+    assert(all(isfinite([psucc_Scal_parallel_full,psucc_Scal_sequential_full])), ...
+        'A full averaged-purification SDP did not return a finite score.');
+end
+
 sequentialBareMinusParallel = ...
     psucc_bare_sequential - psucc_bare_parallel;
 
@@ -177,6 +200,7 @@ primalResults = table( ...
     sequentialScalMinusBareSequential, ...
     environmentTraceResidual(1), ...
     environmentTraceResidual(2), ...
+    psucc_Scal_parallel, ...
     'VariableNames',{ ...
         'BareThreeCopyParallel', ...
         'BareThreeCopySequential', ...
@@ -184,8 +208,13 @@ primalResults = table( ...
         'BareSequentialMinusParallel', ...
         'ScalSequentialMinusBareSequential', ...
         'EnvironmentTraceResidualC0', ...
-        'EnvironmentTraceResidualC1'});
+        'EnvironmentTraceResidualC1', ...
+        'ScalThreeCopyParallel'});
 
+if runFullScalSDPs
+    primalResults.ScalThreeCopyParallelFull = psucc_Scal_parallel_full;
+    primalResults.ScalThreeCopySequentialFull = psucc_Scal_sequential_full;
+end
 disp(primalResults);
 
 if saveResults
@@ -199,7 +228,7 @@ if saveResults
         'M0ScalSequential','M1ScalSequential', ...
         'ScalSequentialCertificate', ...
         'psucc_bare_parallel','psucc_bare_sequential', ...
-        'psucc_Scal_sequential', ...
+        'psucc_Scal_parallel','psucc_Scal_sequential', ...
         'sequentialBareMinusParallel', ...
         'sequentialScalMinusBareSequential', ...
         'primalResults','environmentTraceResidual', ...
@@ -207,71 +236,4 @@ if saveResults
 
     writetable(primalResults,fullfile( ...
         outputDirectory,'C0_C1_3copy_primal_results.csv'));
-end
-
-%% Build Scal^(3)(C) from the three-copy Weingarten formula
-
-function Scal3 = Scal3FromChoiPower(C3,din,dout,dE)
-
-    dA = din*dout;
-    permutationList = perms(1:3);
-    numberPermutations = size(permutationList,1);
-
-    w_e = (dE^2 - 2)/(dE*(dE^2 - 1)*(dE^2 - 4));
-    w_t = -1/((dE^2 - 1)*(dE^2 - 4));
-    w_c = 2/(dE*(dE^2 - 1)*(dE^2 - 4));
-
-    WA = cell(1,numberPermutations);
-    WE = cell(1,numberPermutations);
-    centralEnvironmentOperator = w_e*speye(dE^3);
-
-    for a = 1:numberPermutations
-        permutation = permutationList(a,:);
-        WA{a} = sparse(PermutationOperator( ...
-            dA*ones(1,3),permutation,0,1));
-        WE{a} = sparse(PermutationOperator( ...
-            dE*ones(1,3),permutation,0,1));
-
-        numberCycles = NumberOfCycles(permutation);
-        if numberCycles == 2
-            centralEnvironmentOperator = centralEnvironmentOperator ...
-                + w_t*WE{a};
-        elseif numberCycles == 1
-            centralEnvironmentOperator = centralEnvironmentOperator ...
-                + w_c*WE{a};
-        end
-    end
-
-    % Raw order: I1,O1,I2,O2,I3,O3,E1,E2,E3.
-    ScalRaw = sparse((dA*dE)^3,(dA*dE)^3);
-    for a = 1:numberPermutations
-        ScalRaw = ScalRaw + kron( ...
-            sparse(C3)*WA{a}, ...
-            WE{a}*centralEnvironmentOperator);
-    end
-
-    ScalRaw = sparse((ScalRaw + ScalRaw')/2);
-
-    % Interleave E_r with I_r,O_r.
-    Scal3 = PermuteSystems(ScalRaw,[1,2,7,3,4,8,5,6,9], ...
-        [din,dout,din,dout,din,dout,dE,dE,dE]);
-end
-
-function numberCycles = NumberOfCycles(permutation)
-
-    numberSystems = numel(permutation);
-    visited = false(1,numberSystems);
-    numberCycles = 0;
-
-    for start = 1:numberSystems
-        if ~visited(start)
-            numberCycles = numberCycles + 1;
-            current = start;
-
-            while ~visited(current)
-                visited(current) = true;
-                current = permutation(current);
-            end
-        end
-    end
 end

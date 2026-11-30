@@ -40,7 +40,30 @@ The script constructs the two qubit-channel Choi operators $C_0$ and $C_1$ in in
 [Tseq, pseq] = Nchannels_3copy_sequential_discrimination(Cbare,[din,dout]);
 ```
 
-Here `d = [din,dout]` gives the dimensions of **one** query. The third array index labels the hypothesis. For averaged purification the script constructs `CScal` with $d_E=3$, verifies that tracing out the three environments returns the bare Choi powers, and evaluates the pair-specific sequential tester in `ReducedSequentialScal3Primal_C0_C1.m`. Its two outcome probabilities are checked for each hypothesis. The table `primalResults` and the testers remain in the MATLAB workspace. Set `saveResults = true` before running the script to write local outputs to `output/`.
+Here `d = [din,dout]` gives the dimensions of **one** query. The third array index labels the hypothesis. The table `primalResults` and the testers remain in the MATLAB workspace. Set `saveResults = true` before running the script to write local outputs to `output/`.
+
+### Three-copy averaged purification
+
+[`AveragedPurification3.m`](AveragedPurification3.m) takes a single unnormalized input–output Choi matrix. It computes the Haar average of three uses of the **same** purification using the six permutations of three copies. It requires QETLAB. Choose an environment dimension of at least three and at least the Choi rank. For the paper's two channels, use $d_E=3$:
+
+```matlab
+S0 = AveragedPurification3(C0,2,2,3);
+S1 = AveragedPurification3(C1,2,2,3);
+CScal = cat(3,full(S0),full(S1));
+```
+
+Each matrix is ordered $I_1 O_1 E_1 I_2 O_2 E_2 I_3 O_3 E_3$. The example constructs both from scratch and checks that tracing out $E_1 E_2 E_3$ recovers the corresponding bare Choi cube. To build just these matrices from a fresh MATLAB workspace, set `runSDPs = false` before running `Check_parallel_primals_3copy_C0_C1`.
+
+The default run reports both averaged-purification probabilities. For parallel access, the bare and averaged optima coincide. The script evaluates the optimal bare parallel tester, extended by the identity on the environments, on each averaged Choi matrix. For sequential access it evaluates the explicit tester in [`ReducedSequentialScal3Primal_C0_C1.m`](ReducedSequentialScal3Primal_C0_C1.m) and checks both wrong-outcome probabilities.
+
+To optimize directly on the averaged matrices with Jessica's original functions, each query has input dimension $2$ and combined output dimension $2\times3=6$:
+
+```matlab
+[Tpar, ppar] = Nchannels_3copy_parallel_discrimination(CScal,[2,6]);
+[Tseq, pseq] = Nchannels_3copy_sequential_discrimination(CScal,[2,6]);
+```
+
+Setting `runFullScalSDPs = true` before running the example adds both direct optimizations to the results table. These full SDPs use a $1728\times1728$ Hermitian tester element per hypothesis and can require substantial memory.
 
 ## Two-copy discrimination functions
 
