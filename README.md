@@ -1,4 +1,4 @@
-# Purification in sequential quantum channel discrimination
+# Purification enables an unbounded query separation in sequential quantum channel discrimination
 
 MATLAB code for the numerical figures in the Supplemental Material to *Purification Enables an Unbounded Query Separation in Sequential Quantum Channel Discrimination* by Zoe García del Toro, Marco Túlio Quintino, and Jessica Bavaresco. [Read the paper on arXiv](https://arxiv.org/abs/2609.40218).
 
