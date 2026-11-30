@@ -1,0 +1,6 @@
+/output/
+*.asv
+*.mat
+*.csv
+*.log
+*.fig
